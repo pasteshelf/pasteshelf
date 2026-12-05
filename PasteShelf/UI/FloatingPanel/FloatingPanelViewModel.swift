@@ -561,56 +561,79 @@ final class FloatingPanelViewModel: ObservableObject {
             return false
         }
 
-        let pasteboard = NSPasteboard.general
+        return writeContent(of: contentData, contentType: item.contentType, to: .general)
+    }
+
+    /// Writes the stored content to the given pasteboard.
+    ///
+    /// - Returns: `false` when no representation could be written, so callers do
+    ///   not report a successful copy while the pasteboard is empty.
+    @discardableResult
+    func writeContent(
+        of contentData: ClipboardContentData,
+        contentType: ContentType,
+        to pasteboard: NSPasteboard
+    ) -> Bool {
         pasteboard.clearContents()
+        var didWriteContent = false
 
         // Write content based on type
-        switch item.contentType {
+        switch contentType {
         case .plainText:
             if let text = contentData.textContent {
-                pasteboard.setString(text, forType: .string)
+                didWriteContent = pasteboard.setString(text, forType: .string)
             }
         case .richText:
             if let rtfData = contentData.rtfData {
-                pasteboard.setData(rtfData, forType: .rtf)
+                didWriteContent = pasteboard.setData(rtfData, forType: .rtf) || didWriteContent
             }
             // Also write plain text fallback
             if let text = contentData.textContent {
-                pasteboard.setString(text, forType: .string)
+                didWriteContent = pasteboard.setString(text, forType: .string) || didWriteContent
             }
         case .html:
             if let htmlData = contentData.htmlData {
-                pasteboard.setData(htmlData, forType: .html)
+                didWriteContent = pasteboard.setData(htmlData, forType: .html) || didWriteContent
             }
             // Also write plain text fallback
             if let text = contentData.textContent {
-                pasteboard.setString(text, forType: .string)
+                didWriteContent = pasteboard.setString(text, forType: .string) || didWriteContent
             }
         case .png, .jpeg, .tiff:
             if let imageData = contentData.imageData,
                let image = NSImage(data: imageData)
             {
-                pasteboard.writeObjects([image])
+                didWriteContent = pasteboard.writeObjects([image])
             }
         case .url:
-            if let urlString = contentData.textContent,
-               let url = URL(string: urlString)
-            {
-                pasteboard.writeObjects([url as NSURL])
+            // Write the URL as plain text as well as a URL flavor. Writing only
+            // the NSURL object leaves no plain-text representation behind, so
+            // text fields (and apps that ignore public.url) refuse to paste it.
+            let plainText = contentData.plainTextData?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawURL = contentData.urlString?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let storedText = plainText.flatMap { $0.isEmpty ? nil : $0 }
+                ?? rawURL.flatMap { $0.isEmpty ? nil : $0 }
+                ?? contentData.textContent?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let text = storedText, !text.isEmpty {
+                // Prefer the original plain text over URL.absoluteString so copying
+                // a URL with non-ASCII characters pastes it back verbatim.
+                didWriteContent = pasteboard.setString(text, forType: .string)
+                let urlFlavor = contentData.url?.absoluteString ?? text
+                didWriteContent = pasteboard.setString(urlFlavor, forType: .URL) || didWriteContent
             }
         case .fileURL:
             if let urlString = contentData.textContent,
                let url = URL(string: urlString)
             {
-                pasteboard.writeObjects([url as NSURL])
+                didWriteContent = pasteboard.writeObjects([url as NSURL])
             }
         case .pdf:
             if let pdfData = contentData.pdfData {
-                pasteboard.setData(pdfData, forType: .pdf)
+                didWriteContent = pasteboard.setData(pdfData, forType: .pdf)
             }
         }
 
-        return true
+        return didWriteContent
     }
 
     // MARK: - Visibility
